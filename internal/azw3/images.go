@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 
+	"github.com/leotaku/mobi/jfif"
 	"github.com/leotaku/mobi/pdb"
 	"github.com/leotaku/mobi/records"
 )
@@ -12,10 +13,13 @@ import (
 // imageAsset is one KF8 image resource. Device-safe originals (JPEG/PNG/GIF)
 // are kept verbatim in raw — no generation loss, transparency preserved —
 // and swapped into the image records after the KF8 writer lays them out.
-// Everything else is decoded and re-encoded as JPEG by the writer.
+// Everything else is decoded and re-encoded as JPEG as soon as it is loaded,
+// so raw always holds encoded bytes and at most one decoded image is alive at
+// a time. Keeping every decoded image until the writer runs costs width ×
+// height × 4 bytes per image: 454 progressive photos in one cookbook took
+// 4.6 GB.
 type imageAsset struct {
-	img  image.Image // decoded form; nil when raw is used
-	raw  []byte      // original bytes passed through unchanged
+	raw  []byte // bytes for the image record: the original or a JPEG re-encode
 	mime string
 }
 
@@ -43,22 +47,29 @@ func (c *converter) loadAsset(zipPath string) (imageAsset, bool) {
 		c.warn("image %s skipped (%v)", zipPath, err)
 		return imageAsset{}, false
 	}
-	// JPEG re-encode has no alpha channel; composite onto white
-	return imageAsset{img: flattenAlpha(img), mime: "image/jpeg"}, true
+	// JPEG re-encode has no alpha channel; composite onto white. jfif.Encode
+	// is what records.ImageRecord uses, so the bytes match the writer's own.
+	var buf bytes.Buffer
+	if err := jfif.Encode(&buf, flattenAlpha(img), nil); err != nil {
+		c.warn("image %s skipped (%v)", zipPath, err)
+		return imageAsset{}, false
+	}
+	// The original is no longer needed: point the book at the re-encode so
+	// the original can be freed (a later cover decode reads the JPEG fine).
+	raw := bytes.Clone(buf.Bytes()) // drop the buffer's spare capacity
+	c.book.Images[zipPath] = raw
+	return imageAsset{raw: raw, mime: "image/jpeg"}, true
 }
 
-// libraryImages returns the mobi.Book.Images slice matching c.assets.
+// libraryImages returns the mobi.Book.Images slice matching c.assets: one
+// placeholder per asset, each replaced by its raw bytes before writing.
 func (c *converter) libraryImages() []image.Image {
 	if len(c.assets) == 0 {
 		return nil
 	}
 	imgs := make([]image.Image, len(c.assets))
-	for i, a := range c.assets {
-		if a.raw != nil {
-			imgs[i] = placeholderImage
-		} else {
-			imgs[i] = a.img
-		}
+	for i := range c.assets {
+		imgs[i] = placeholderImage
 	}
 	return imgs
 }
@@ -73,7 +84,7 @@ func replaceImageRecords(db *pdb.Database, assets []imageAsset) error {
 		if _, ok := rec.(records.ImageRecord); !ok {
 			continue
 		}
-		if n < len(assets) && assets[n].raw != nil {
+		if n < len(assets) {
 			db.Records[i] = pdb.RawRecord(assets[n].raw)
 		}
 		n++

@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and this project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- Image-heavy EPUBs no longer need memory proportional to their total pixel
+  count. Images that can't pass through (progressive or CMYK JPEG, other
+  formats) are re-encoded as they are loaded instead of being kept decoded
+  until the writer runs, and the AZW3 is streamed to disk instead of being
+  assembled in memory first. A 107 MB cookbook with 454 progressive JPEGs
+  peaked at 4.6 GB before and about 210 MB now; the output is unchanged.
+
 ## [0.0.2] - 2026-07-05
 
 ### Added
