@@ -131,3 +131,47 @@ func TestImagesPassThroughVerbatim(t *testing.T) {
 		}
 	}
 }
+
+// A progressive JPEG can't be passed through, so it is re-encoded as baseline
+// when it is loaded: the asset keeps only encoded bytes, never a decoded image.
+func TestProgressiveJPEGReencodedOnLoad(t *testing.T) {
+	prog, err := os.ReadFile(filepath.Join("testdata", "progressive.jpg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, pass := classifyImage(prog); pass {
+		t.Fatal("fixture should not be pass-through")
+	}
+	book := &epub.Book{
+		Title: "t", Author: "a",
+		Chapters: []epub.Chapter{{
+			Path: "EPUB/ch.xhtml",
+			HTML: []byte(`<html><body><img src="p.jpg"/></body></html>`),
+		}},
+		Images: map[string][]byte{"EPUB/p.jpg": prog},
+	}
+	_, c := assembleBook(t, book)
+	if len(c.assets) != 1 {
+		t.Fatalf("assets = %d, want 1", len(c.assets))
+	}
+	raw := c.assets[0].raw
+	if !jpegKindleSafe(raw) {
+		t.Fatalf("re-encoded asset is not a baseline JPEG (%d bytes)", len(raw))
+	}
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil || img.Bounds().Dx() != 16 {
+		t.Fatalf("re-encoded asset does not decode as the 16px image: %v", err)
+	}
+
+	out := filepath.Join(t.TempDir(), "p.azw3")
+	if _, err := Write(book, out, Options{}); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, raw) {
+		t.Error("re-encoded bytes not written to the image record")
+	}
+}

@@ -157,7 +157,7 @@ func writeRealized(mb mobi.Book, assets []imageAsset, f *os.File) (err error) {
 	if err := replaceImageRecords(&db, assets); err != nil {
 		return err
 	}
-	return db.Write(f)
+	return writeDatabase(db, f)
 }
 
 type converter struct {
