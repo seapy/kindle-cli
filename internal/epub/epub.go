@@ -40,6 +40,7 @@ type Book struct {
 
 	Chapters  []Chapter
 	CSS       []string          // stylesheet text, manifest order
+	CSSPaths  []string          // zip path of each CSS entry, for resolving url()
 	Images    map[string][]byte // zip path → raw image data
 	CoverPath string            // zip path of the cover image ("" when absent)
 }
@@ -167,6 +168,7 @@ func parse(files map[string][]byte) (*Book, error) {
 	for _, p := range cssPaths {
 		if data, ok := files[p]; ok {
 			book.CSS = append(book.CSS, string(data))
+			book.CSSPaths = append(book.CSSPaths, p)
 		}
 	}
 

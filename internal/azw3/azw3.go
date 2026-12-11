@@ -115,7 +115,7 @@ func Write(book *epub.Book, outPath string, opts Options) ([]string, error) {
 		DocType:     docType,
 		Language:    parseLanguage(book.Language),
 		Chapters:    chapters,
-		CSSFlows:    []string{stripFontFaces(strings.Join(book.CSS, "\n"))},
+		CSSFlows:    []string{c.bookCSS()},
 		Images:      c.libraryImages(),
 		// deterministic ID: the fake ASIN derived from it stays stable across
 		// re-conversions, so replacing a book on-device works cleanly
@@ -163,7 +163,9 @@ func writeRealized(mb mobi.Book, assets []imageAsset, f *os.File) (err error) {
 type converter struct {
 	book       *epub.Book
 	assets     []imageAsset
-	imageIndex map[string]int // zip path → 1-based KF8 resource index
+	imageIndex map[string]int    // zip path → 1-based KF8 resource index
+	bgImages   map[string]string // element id → background-image zip path (bgimages.go)
+	bgPages    int               // background-image pages turned into <img>
 	warnings   []string
 
 	docIDs      map[string]map[string]bool // doc zip path → ids present, pre-rewrite
@@ -175,6 +177,7 @@ func newConverter(book *epub.Book) *converter {
 	return &converter{
 		book:        book,
 		imageIndex:  map[string]int{},
+		bgImages:    backgroundImages(book),
 		linkSerials: map[linkTarget]int{},
 	}
 }
@@ -313,6 +316,12 @@ func (c *converter) rewrite(n *html.Node, docPath string) {
 			}
 		case child.DataAtom == atom.A:
 			c.rewriteAnchor(child, docPath)
+		default:
+			if img := c.bgPageToImg(child); img != nil {
+				n.InsertBefore(img, child)
+				n.RemoveChild(child)
+				continue
+			}
 		}
 		c.rewrite(child, docPath)
 	}
@@ -366,7 +375,11 @@ func (c *converter) svgToImg(svg *html.Node, docPath string) *html.Node {
 // embedRef returns the kindle:embed URI for an image reference, registering
 // (and classifying) the image on first use. Empty when the image is unusable.
 func (c *converter) embedRef(docPath, ref string) string {
-	p := epub.ResolveRelative(docPath, ref)
+	return c.embedPath(epub.ResolveRelative(docPath, ref))
+}
+
+// embedPath is embedRef for an image already resolved to its zip path.
+func (c *converter) embedPath(p string) string {
 	idx, ok := c.imageIndex[p]
 	if !ok {
 		asset, usable := c.loadAsset(p)
